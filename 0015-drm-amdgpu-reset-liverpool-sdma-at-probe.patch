@@ -1,0 +1,52 @@
+From e181ad1173c95a158de6f89641cdd4992b8004f3 Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:53 +0100
+Subject: [PATCH] drm/amdgpu: reset Liverpool SDMA at probe
+
+After kexec the first sdma0 ring test can time out and abort display
+initialization. Apply the same soft reset as on resume before starting
+Liverpool SDMA. Keep one reset on resume for all ASICs.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/gpu/drm/amd/amdgpu/cik_sdma.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/cik_sdma.c b/drivers/gpu/drm/amd/amdgpu/cik_sdma.c
+index 94c4b06f7473145d6332a8856d231308793d5730..938178a2d0c95545ed244bac332fa1ed85234427 100644
+--- a/drivers/gpu/drm/amd/amdgpu/cik_sdma.c
++++ b/drivers/gpu/drm/amd/amdgpu/cik_sdma.c
+@@ -1016,7 +1016,7 @@ static int cik_sdma_sw_fini(struct amdgpu_ip_block *ip_block)
+ 	return 0;
+ }
+ 
+-static int cik_sdma_hw_init(struct amdgpu_ip_block *ip_block)
++static int cik_sdma_init(struct amdgpu_ip_block *ip_block)
+ {
+ 	struct amdgpu_device *adev = ip_block->adev;
+ 	int r;
+@@ -1030,6 +1030,15 @@ static int cik_sdma_hw_init(struct amdgpu_ip_block *ip_block)
+ 	return 0;
+ }
+ 
++static int cik_sdma_hw_init(struct amdgpu_ip_block *ip_block)
++{
++	/* A new kernel can inherit halted SDMA engines just as on resume. */
++	if (ip_block->adev->asic_type == CHIP_LIVERPOOL)
++		cik_sdma_soft_reset(ip_block);
++
++	return cik_sdma_init(ip_block);
++}
++
+ static int cik_sdma_hw_fini(struct amdgpu_ip_block *ip_block)
+ {
+ 	struct amdgpu_device *adev = ip_block->adev;
+@@ -1049,7 +1058,7 @@ static int cik_sdma_resume(struct amdgpu_ip_block *ip_block)
+ {
+ 	cik_sdma_soft_reset(ip_block);
+ 
+-	return cik_sdma_hw_init(ip_block);
++	return cik_sdma_init(ip_block);
+ }
+ 
+ static bool cik_sdma_is_idle(struct amdgpu_ip_block *ip_block)

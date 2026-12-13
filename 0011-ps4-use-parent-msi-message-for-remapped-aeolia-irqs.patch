@@ -1,0 +1,32 @@
+From 9c18a505f14d49662033d91d527aac4e4fe900e0 Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:52 +0100
+Subject: [PATCH] ps4: use the parent MSI message for remapped Aeolia IRQs
+
+Aeolia assigns consecutive slots, but AMD interrupt remapping aligns
+multi-vector allocations. With 23 southbridge vectors and no Ethernet
+vector, USB slots 23-25 use indices 24-26, and SDHCI slot 26 uses 23.
+Programming slot numbers misroutes both devices' interrupts.
+
+Let the IRQ core walk to the remapping parent to compose the message.
+Keep the local composer for direct delivery and for Belize.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/ps4/sb-aeolia.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/ps4/sb-aeolia.c b/drivers/ps4/sb-aeolia.c
+index 18a11b301e530e8dda7adb11113adab8108f10d5..aff47243bc02b733cb65e9021b83a6f8eb35624d 100644
+--- a/drivers/ps4/sb-aeolia.c
++++ b/drivers/ps4/sb-aeolia.c
+@@ -346,6 +346,9 @@ static struct irq_domain *aeolia_create_irq_domain(struct ps4sb_dev *sc)
+ 	} else {
+ 		ctx->info.flags |= MSI_FLAG_MULTI_PCI_MSI;
+ 		ctx->controller.name = "IR-Aeolia-MSI";
++		/* The parent allocates aligned IRTE blocks, not dense slots. */
++		if (sc->pdev->device == PCI_DEVICE_ID_SONY_AEOLIA_PCIE)
++			ctx->controller.irq_compose_msi_msg = NULL;
+ 	}
+ 
+ 	domain = msi_create_irq_domain(fn, &ctx->info, parent);

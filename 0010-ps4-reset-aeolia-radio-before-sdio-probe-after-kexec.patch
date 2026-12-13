@@ -1,0 +1,74 @@
+From 4d70d3896f37a77e95c1dd204cb309b9ae8e6009 Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:51 +0100
+Subject: [PATCH] ps4: reset the Aeolia radio before SDIO probe after kexec
+
+The normal boot path turns off the shared Bluetooth/WLAN chip before
+Linux turns it on. Kexec skips the power-off. On Aeolia the 88W8797 can
+then report active firmware but never answer FUNC_INIT, or fail SDIO
+enumeration if the departing kernel shut down the WLAN firmware.
+
+Use the x86 kexec loader ID to restore the missing step in the incoming
+kernel. ICC initialization runs before the SDHCI host can probe, so no
+function driver owns the chip yet. Leave it off for the 500 ms interval
+that recovered the card on hardware. Always request power on, even if
+the off request failed.
+
+Link: https://github.com/Ps3itaTeam/ps4-linux/blob/9229c54b0ab8540070b16708ffecb8cf3229a444/drivers/ps4/ps4-apcie-icc.c#L325-L356
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/ps4/sb-icc.c | 21 ++++++++++++++++-----
+ 1 file changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/ps4/sb-icc.c b/drivers/ps4/sb-icc.c
+index 24619679ece4fc08cdad7f10e8c75ebc94c8346b..74f9ae445202fd6c2dfa3569d3a44eea82060415 100644
+--- a/drivers/ps4/sb-icc.c
++++ b/drivers/ps4/sb-icc.c
+@@ -10,6 +10,7 @@
+ #include <linux/reboot.h>
+ #include <linux/spinlock.h>
+ #include <linux/workqueue.h>
++#include <asm/processor.h>
+ #include <asm/ps4.h>
+ #include "ps4sb.h"
+ 
+@@ -435,15 +436,16 @@ static void icc_usb_power_on(void)
+ 		pr_err("icc: USB enable failed: %d\n", ret);
+ }
+ 
+-static void icc_wlan_power_on(void)
++static void icc_wlan_power(bool enable)
+ {
+-	u8 on = 3;
++	u8 state = enable ? 3 : 2;
+ 	u8 resp[20];
+ 	int ret;
+ 
+-	ret = ps4sb_icc_cmd(5, 0, &on, sizeof(on), resp, 20);
++	ret = ps4sb_icc_cmd(5, 0, &state, sizeof(state), resp, sizeof(resp));
+ 	if (ret < 0)
+-		pr_err("icc: BT/WLAN enable failed: %d\n", ret);
++		pr_err("icc: BT/WLAN %s failed: %d\n",
++		       enable ? "enable" : "disable", ret);
+ }
+ 
+ static void icc_set_led(u8 blue, u8 white)
+@@ -649,7 +651,16 @@ int ps4sb_icc_init(struct ps4sb_dev *sc)
+ 		sc_err("icc: i2c init failed: %d\n", ret);
+ 		goto unassign_global;
+ 	}
+-	icc_wlan_power_on();
++
++	/* kexec (x86 loader ID 0xd) skips the loader's radio power-off.
++	 * Reset the shared chip before SDHCI probes either function.
++	 */
++	if (sc->pdev->device == PCI_DEVICE_ID_SONY_AEOLIA_PCIE &&
++	    (bootloader_type >> 4) == 0xd) {
++		icc_wlan_power(false);
++		msleep(500);
++	}
++	icc_wlan_power(true);
+ 	if (sc->family->icc_usb_power)
+ 		icc_usb_power_on();
+ 

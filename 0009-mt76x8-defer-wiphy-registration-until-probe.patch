@@ -1,0 +1,68 @@
+From 58ab97df7352258e4c3b621fbb17cf62b9ee855a Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:51 +0100
+Subject: [PATCH] wifi: mt76x8: defer wiphy registration until first probe
+
+initWlan registers station and P2P wiphys even on systems without a
+MediaTek card. A regulatory hint from another driver can then call
+mtk_reg_notify under RTNL. Reapplying custom rules there takes RTNL
+again and blocks Wi-Fi startup on Marvell-equipped PS4s.
+
+Create both wiphys when a matching device first reaches wlanProbe.
+Keep them across subsequent power cycles as before. On module exit,
+release only registered devices, P2P before its station context.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ .../drv_wlan/MT6632/wlan/os/linux/gl_init.c     | 17 ++++++++++-------
+ 1 file changed, 10 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/net/wireless/mediatek/mt76x8/drv_wlan/MT6632/wlan/os/linux/gl_init.c b/drivers/net/wireless/mediatek/mt76x8/drv_wlan/MT6632/wlan/os/linux/gl_init.c
+index 5230b93ba1faecee9b97133bec617436499b7270..3fb92790be8d123d1b8933bc6d6f0d36de908ca4 100755
+--- a/drivers/net/wireless/mediatek/mt76x8/drv_wlan/MT6632/wlan/os/linux/gl_init.c
++++ b/drivers/net/wireless/mediatek/mt76x8/drv_wlan/MT6632/wlan/os/linux/gl_init.c
+@@ -1606,6 +1606,9 @@ static void wlanCreateWirelessDevice(void)
+ 	}
+ 	prWdev->wiphy = prWiphy;
+ 	gprWdev = prWdev;
++
++	glP2pCreateWirelessDevice(wiphy_priv(prWiphy));
++	gprP2pWdev = gprP2pRoleWdev[0];
+ 	DBGLOG(INIT, INFO, "create wireless device success\n");
+ 	return;
+ 
+@@ -2321,6 +2324,9 @@ static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ 			break;
+ 		}
+ 		/* 4 <2> Create network device, Adapter, KalInfo, prDevHandler(netdev) */
++		/* Register the shared wiphys only on the first matching probe. */
++		if (!gprWdev)
++			wlanCreateWirelessDevice();
+ 		prWdev = wlanNetCreate(pvData, pvDriverData);
+ 		if (prWdev == NULL) {
+ 			DBGLOG(INIT, ERROR, "wlanProbe: No memory for dev and its private\n");
+@@ -2933,11 +2939,6 @@ static int initWlan(void)
+ 	procInitFs();
+ #endif
+ 
+-	wlanCreateWirelessDevice();
+-	if (gprWdev)
+-		glP2pCreateWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
+-	gprP2pWdev = gprP2pRoleWdev[0];/* P2PDev and P2PRole[0] share the same Wdev */
+-
+ 	ret = ((glRegisterBus(wlanProbe, wlanRemove) == WLAN_STATUS_SUCCESS) ? 0 : -EIO);
+ 
+ 	if (ret == -EIO) {
+@@ -2966,8 +2967,10 @@ static VOID exitWlan(void)
+ 
+ 	/* free pre-allocated memory */
+ 	kalUninitIOBuffer();
+-	wlanDestroyWirelessDevice();
+-	glP2pDestroyWirelessDevice();
++	if (gprP2pWdev)
++		glP2pDestroyWirelessDevice();
++	if (gprWdev)
++		wlanDestroyWirelessDevice();
+ #if WLAN_INCLUDE_PROC
+ 	procUninitProcFs();
+ #endif

@@ -1,0 +1,51 @@
+From 323b9c1aa9351f01b02acdfac32f660287143898 Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:52 +0100
+Subject: [PATCH] xhci: aeolia: reset halted controllers on kexec
+
+The next kernel inherits the three controllers without a platform
+reset. Request the xHCI shutdown reset and release each halted primary
+HCD's shared IRQ handler before the handoff. Leave the existing Belize
+and Baikal shutdown paths alone.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/usb/host/xhci-aeolia.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/host/xhci-aeolia.c b/drivers/usb/host/xhci-aeolia.c
+index 47da3b5f9d1cdfe2219bd5ef1945c9b5f3f21fc0..11484283956dcbdf75edb048507082d1f11e02e4 100644
+--- a/drivers/usb/host/xhci-aeolia.c
++++ b/drivers/usb/host/xhci-aeolia.c
+@@ -13,6 +13,7 @@
+ #include <linux/module.h>
+ #include <linux/acpi.h>
+ #include <linux/delay.h>
++#include <linux/kexec.h>
+ #include <asm/ps4.h>
+ #include "xhci-aeolia.h"
+ #include "../../ps4/ps4sb.h"
+@@ -516,6 +517,9 @@ static void xhci_aeolia_remove(struct pci_dev *dev)
+ 
+ static void xhci_hcd_pci_shutdown(struct pci_dev *dev)
+ {
++	/* kexec_in_progress is only available to built-in drivers. */
++	bool reset = IS_BUILTIN(CONFIG_USB_XHCI_AEOLIA) && kexec_in_progress &&
++		     dev->device == PCI_DEVICE_ID_SONY_AEOLIA_XHCI;
+ 	struct aeolia_xhci *axhci;
+ 	struct usb_hcd	   *hcd;
+ 	int idx;
+@@ -533,8 +537,12 @@ static void xhci_hcd_pci_shutdown(struct pci_dev *dev)
+ 		    !hcd->driver->shutdown)
+ 			continue;
+ 
++		if (reset)
++			hcd_to_xhci(hcd)->quirks |= XHCI_RESET_TO_DEFAULT;
+ 		hcd->driver->shutdown(hcd);
+-		if (dev->device == PCI_DEVICE_ID_SONY_BELIZE_XHCI &&
++		if (reset && !(hcd_to_xhci(hcd)->xhc_state & XHCI_STATE_HALTED))
++			continue;
++		if ((reset || dev->device == PCI_DEVICE_ID_SONY_BELIZE_XHCI) &&
+ 		    usb_hcd_is_primary_hcd(hcd) && hcd->irq > 0)
+ 			free_irq(hcd->irq, hcd);
+ 	}

@@ -1,0 +1,34 @@
+From faace69f2b5e6695e631087325bfd6a20b0ce2ca Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:52 +0100
+Subject: [PATCH] wifi: mwifiex: skip recovery work during initialization
+
+When FUNC_INIT times out, the waiting initialization path unregisters
+the device and clears the card's adapter. Queuing a reset at the same
+time can leave mwifiex_sdio_card_reset_work() with a NULL adapter.
+
+Notify the waiter as usual. Leave cleanup to initialization and keep
+dump and reset work for runtime failures.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/net/wireless/marvell/mwifiex/cmdevt.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/net/wireless/marvell/mwifiex/cmdevt.c b/drivers/net/wireless/marvell/mwifiex/cmdevt.c
+index 29e0f274575e5aebdb5318ade023a10a2816c7c9..ad0081a66ff9016d6561837944d16455269aa586 100644
+--- a/drivers/net/wireless/marvell/mwifiex/cmdevt.c
++++ b/drivers/net/wireless/marvell/mwifiex/cmdevt.c
+@@ -1012,6 +1012,12 @@ mwifiex_cmd_timeout_func(struct timer_list *t)
+ 		}
+ 	}
+ 
++	/* Failed initialization unregisters the card and frees the adapter.
++	 * Do not queue recovery work against that adapter.
++	 */
++	if (adapter->hw_status == MWIFIEX_HW_STATUS_INITIALIZING)
++		return;
++
+ 	if (adapter->if_ops.device_dump)
+ 		adapter->if_ops.device_dump(adapter);
+ 

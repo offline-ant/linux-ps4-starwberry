@@ -1,0 +1,33 @@
+From 9980b9644c40890fc5a35fb0ff68529783ed8fa1 Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:51 +0100
+Subject: [PATCH] xhci: aeolia: shut down each host controller
+
+PCI driver data is an aeolia_xhci, not the usb_hcd expected by
+usb_hcd_pci_shutdown(). Probe registers all three primary HCDs on
+Aeolia, so use the same per-controller shutdown loop as on Belize
+and Baikal.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/usb/host/xhci-aeolia.c | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/drivers/usb/host/xhci-aeolia.c b/drivers/usb/host/xhci-aeolia.c
+index d3a5834c600a2c10e12210b4225334cfcd4ce572..47da3b5f9d1cdfe2219bd5ef1945c9b5f3f21fc0 100644
+--- a/drivers/usb/host/xhci-aeolia.c
++++ b/drivers/usb/host/xhci-aeolia.c
+@@ -520,11 +520,6 @@ static void xhci_hcd_pci_shutdown(struct pci_dev *dev)
+ 	struct usb_hcd	   *hcd;
+ 	int idx;
+ 
+-	if (dev->device == PCI_DEVICE_ID_SONY_AEOLIA_XHCI) {
+-		usb_hcd_pci_shutdown(dev);
+-		return;
+-	}
+-
+ 	axhci = pci_get_drvdata(dev);
+ 	if (!axhci)
+ 		return;
+
+base-commit: 506c315cdd74cd0267a9ccd0e0a7ddf5065eefda

@@ -1,0 +1,68 @@
+From 13e9118a07edde4c5603af16e967f040852cc8ce Mon Sep 17 00:00:00 2001
+From: offline-ant <229654444+offline-ant@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:47:52 +0100
+Subject: [PATCH] ps4: quiesce and rearm Aeolia MSI across kexec
+
+Function 4 delivers interrupts for all eight PCI functions. PCI shutdown
+clears its bus master bit on kexec. Mask all sources before that happens
+and flush the posted writes. Restore bus mastering only after probe has
+cleared the old routes, before ICC needs its first interrupt.
+
+Co-Authored-By: OpenAI GPT-6.3 Astra <noreply@openai.com>
+---
+ drivers/ps4/sb-aeolia.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/drivers/ps4/sb-aeolia.c b/drivers/ps4/sb-aeolia.c
+index aff47243bc02b733cb65e9021b83a6f8eb35624d..40054b5b554271c876cbf82cd46ee2d52cfe30f7 100644
+--- a/drivers/ps4/sb-aeolia.c
++++ b/drivers/ps4/sb-aeolia.c
+@@ -1,4 +1,5 @@
+ #include <linux/kernel.h>
++#include <linux/kexec.h>
+ #include <linux/module.h>
+ #include <linux/pci.h>
+ #include <linux/init.h>
+@@ -513,6 +514,12 @@ static int aeolia_glue_init(struct ps4sb_dev *sc)
+ 	glue_set_region(sc, AEOLIA_FUNC_ID_XHCI, 4, 0xbf800000, 0x1fffff);
+ 	glue_set_region(sc, AEOLIA_FUNC_ID_XHCI, 5, 0, 0);
+ 
++	/* Function 4 sends MSIs for all eight functions. Restore mastering
++	 * after clearing stale routes and before assigning interrupts.
++	 */
++	if (sc->pdev->device == PCI_DEVICE_ID_SONY_AEOLIA_PCIE)
++		pci_set_master(sc->pdev);
++
+ 	sc->irqdomain = aeolia_create_irq_domain(sc);
+ 	if (!sc->irqdomain) {
+ 		sc_err("Failed to create IRQ domain");
+@@ -655,6 +662,21 @@ static int aeolia_probe(struct pci_dev *dev, const struct pci_device_id *id) {
+ 	return ret;
+ }
+ 
++static void aeolia_shutdown(struct pci_dev *dev)
++{
++	struct ps4sb_dev *sc = pci_get_drvdata(dev);
++	int i;
++
++	if (!kexec_in_progress || dev->device != PCI_DEVICE_ID_SONY_AEOLIA_PCIE ||
++	    dev->current_state != PCI_D0)
++		return;
++
++	/* Mask sources before PCI shutdown clears bus mastering. */
++	for (i = 0; i < AEOLIA_NUM_FUNCS; i++)
++		glue_write32(sc, AEOLIA_REG_MSI_MASK(i), 0);
++	glue_read32(sc, AEOLIA_REG_MSI_MASK(AEOLIA_NUM_FUNCS - 1));
++}
++
+ static void aeolia_remove(struct pci_dev *dev) {
+ 	struct ps4sb_dev *sc;
+ 	sc = pci_get_drvdata(dev);
+@@ -708,6 +730,7 @@ static struct pci_driver aeolia_driver = {
+ 	.id_table	= aeolia_pci_tbl,
+ 	.probe		= aeolia_probe,
+ 	.remove		= aeolia_remove,
++	.shutdown	= aeolia_shutdown,
+ #ifdef CONFIG_PM
+ 	.suspend	= aeolia_suspend,
+ 	.resume		= aeolia_resume,
